@@ -1,0 +1,624 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reloj de la deuda pública</title>
+<style>
+  :root { --fondo:#0d1117; --panel:#161b22; --borde:#30363d; --texto:#e6edf3; --tenue:#8b949e; --rojo:#ff6b5b; --ambar:#f0b429; --btc:#f7931a; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--fondo); color:var(--texto); font:15px/1.5 system-ui, sans-serif; padding:24px 16px 48px; }
+  main { max-width:1060px; margin:0 auto; }
+  .cabeza { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px; }
+  h1 { font-size:1.4rem; margin:0; }
+  .unidades { display:flex; align-items:center; gap:8px; color:var(--tenue); font-size:.85rem; }
+  .unidades .seg { display:inline-flex; border:1px solid var(--borde); border-radius:999px; overflow:hidden; }
+  .unidades button { background:none; border:0; color:var(--tenue); font:inherit; font-weight:600; padding:6px 14px; cursor:pointer; }
+  .unidades button[aria-pressed="true"] { background:var(--panel); color:var(--texto); }
+  .unidades button#u-btc[aria-pressed="true"] { color:var(--btc); }
+  .unidades button:disabled { opacity:.4; cursor:not-allowed; }
+  .sub { color:var(--tenue); margin:0 0 24px; }
+  .grande { background:var(--panel); border:1px solid var(--borde); border-radius:12px; padding:20px; margin-bottom:16px; text-align:center; }
+  .grande .num { font-size:clamp(1.6rem, 6.5vw, 3.6rem); color:var(--rojo); }
+  body.btc .grande .num { color:var(--btc); }
+  .num { font-family:ui-monospace, "DejaVu Sans Mono", monospace; font-variant-numeric:tabular-nums; font-weight:700; letter-spacing:.02em; overflow-wrap:anywhere; }
+  .etq { color:var(--tenue); font-size:.85rem; text-transform:uppercase; letter-spacing:.06em; }
+  .grilla { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:12px; }
+  .caja { background:var(--panel); border:1px solid var(--borde); border-radius:10px; padding:14px 16px; }
+  .caja .num { font-size:1.45rem; color:var(--ambar); }
+  .nota { color:var(--tenue); font-size:.85rem; margin-top:28px; }
+  .nota p { margin:0 0 10px; }
+  .nota a { color:#58a6ff; }
+  #estado, #estadoMundo, #estadoBtc { font-size:.85rem; color:var(--tenue); }
+  .pestanas { display:flex; gap:6px; border-bottom:1px solid var(--borde); margin:0 0 20px; }
+  .pestanas button { background:none; border:1px solid transparent; border-bottom:none; color:var(--tenue); font:inherit; font-weight:600;
+                     padding:8px 16px; border-radius:8px 8px 0 0; cursor:pointer; margin-bottom:-1px; }
+  .pestanas button[aria-selected="true"] { background:var(--panel); border-color:var(--borde); color:var(--texto); }
+  .buscar { width:100%; max-width:320px; margin:20px 0 10px; padding:8px 12px; border-radius:8px; border:1px solid var(--borde);
+            background:var(--panel); color:var(--texto); font:inherit; }
+  .tabla-cont { overflow-x:auto; border:1px solid var(--borde); border-radius:10px; }
+  table { border-collapse:collapse; width:100%; min-width:720px; }
+  th, td { padding:7px 10px; border-bottom:1px solid var(--borde); text-align:right; white-space:nowrap; }
+  th { position:sticky; top:0; background:var(--panel); color:var(--tenue); font-size:.8rem; text-transform:uppercase; letter-spacing:.05em; cursor:pointer; user-select:none; }
+  th:nth-child(2), td:nth-child(2) { text-align:left; }
+  th.orden::after { content:" ▾"; } th.orden.asc::after { content:" ▴"; }
+  td.num { font-weight:600; font-size:.95rem; }
+  td .baja { color:#3fb950; }
+  td.cot { color:var(--tenue); font-size:.85rem; }
+  .solo-btc, .aviso-btc { display:none; }
+  body.btc .solo-btc { display:table-cell; }
+  body.btc .aviso-btc { display:block; }
+  .aviso { background:var(--panel); border:1px solid var(--btc); border-left-width:4px; border-radius:8px; padding:10px 14px;
+           margin:0 0 16px; font-size:.9rem; color:var(--texto); }
+  .aviso strong { color:var(--btc); }
+  .pestanas { overflow-x:auto; overflow-y:hidden; scrollbar-width:thin; }
+  .pestanas button { white-space:nowrap; }
+  .grande .num.precio { color:var(--btc); }
+  .grafico { margin:16px 0 0; }
+  .grafico svg { width:100%; height:auto; display:block; margin-top:8px; font:12px system-ui, sans-serif; }
+  .chico { display:block; color:var(--tenue); font-size:.8rem; font-weight:400; margin-top:4px; letter-spacing:0; }
+  .barra { display:inline-block; height:8px; background:var(--ambar); border-radius:2px; vertical-align:middle; margin-right:8px; opacity:.8; }
+  td.rk { color:var(--tenue); }
+</style>
+</head>
+<body>
+<main>
+  <div class="cabeza">
+    <h1>Reloj de la deuda pública</h1>
+    <div class="unidades" id="unidades">Medir en
+      <span class="seg">
+        <button id="u-usd" aria-pressed="true">Dólares</button>
+        <button id="u-btc" aria-pressed="false" disabled title="Cargando cotizaciones…">₿ Bitcoin</button>
+      </span>
+    </div>
+  </div>
+
+  <nav class="pestanas" role="tablist">
+    <button role="tab" id="b-eeuu" aria-controls="tab-eeuu" aria-selected="true">Estados Unidos</button>
+    <button role="tab" id="b-mundo" aria-controls="tab-mundo" aria-selected="false">Mundo</button>
+    <button role="tab" id="b-peeuu" aria-controls="tab-peeuu" aria-selected="false">Precio del ₿ · EE.UU.**</button>
+    <button role="tab" id="b-pmundo" aria-controls="tab-pmundo" aria-selected="false">Precio del ₿ · Mundo**</button>
+  </nav>
+
+  <section id="tab-eeuu" role="tabpanel">
+  <p class="sub">Cifras que corren en vivo en tu navegador · <span id="estado">cargando datos del Tesoro…</span></p>
+
+  <div class="grande">
+    <div class="etq">Deuda pública total (<span class="unidad">USD</span>)</div>
+    <div class="num" id="deuda">—</div>
+  </div>
+  <div class="aviso aviso-btc"><strong>*</strong> Solo existirán <strong>21 millones de bitcoin</strong> (hoy circulan <span class="circ">unos 20,1 millones</span>).
+    Una cifra en bitcoin por encima de 21.000.000, marcada con *, no se podría reunir nunca: dice cuántos bitcoin harían falta
+    al precio de hoy, no una cantidad que exista. Si la deuda se midiera de verdad en bitcoin, lo que tendría que subir es el precio:
+    mirá la solapa «Precio del ₿ · EE.UU.**».</div>
+
+  <div class="grilla">
+    <div class="caja"><div class="etq">Deuda por habitante</div><div class="num" id="porHab">—</div></div>
+    <div class="caja"><div class="etq">Deuda en manos del público</div><div class="num" id="publico">—</div></div>
+    <div class="caja"><div class="etq">Deuda intragubernamental</div><div class="num" id="intragob">—</div></div>
+    <div class="caja"><div class="etq">Aumento por segundo</div><div class="num" id="porSeg">—</div></div>
+    <div class="caja"><div class="etq">Aumento desde que abriste esta página</div><div class="num" id="desdeQueAbriste">—</div></div>
+    <div class="caja"><div class="etq">Intereses en lo que va del año (estimado)</div><div class="num" id="interesAnio">—</div></div>
+  </div>
+
+  <div class="nota">
+    <p><strong>Cómo funciona.</strong> Al abrir la página se consulta la serie diaria
+    <a href="https://fiscaldata.treasury.gov/datasets/debt-to-the-penny/" target="_blank" rel="noopener noreferrer">Debt to the Penny</a>
+    del Tesoro de EE.UU. (último dato: <span id="fechaDato">—</span>) y la
+    <a href="https://fiscaldata.treasury.gov/datasets/average-interest-rates-treasury-securities/" target="_blank" rel="noopener noreferrer">tasa de interés promedio</a>
+    de la deuda (<span id="tasa">—</span>). Entre un dato oficial y el siguiente, las cifras se proyectan con el ritmo de crecimiento
+    del último año (<span id="ritmo">—</span>): es una estimación, igual que en otros relojes de deuda.
+    Población: <span id="pob">—</span> (estimación). Si la consulta falla, se usan los últimos datos guardados en la página.</p>
+  </div>
+  </section>
+
+  <section id="tab-mundo" role="tabpanel" hidden>
+  <p class="sub">Deuda pública de <span id="cantPaises">—</span> países, corriendo en vivo · <span id="estadoMundo"></span></p>
+
+  <div class="grande">
+    <div class="etq">Deuda pública mundial (<span class="unidad">USD</span>)</div>
+    <div class="num" id="mTotal">—</div>
+  </div>
+  <div class="aviso aviso-btc"><strong>*</strong> Solo existirán <strong>21 millones de bitcoin</strong> (hoy circulan <span class="circ">unos 20,1 millones</span>).
+    Toda cifra en bitcoin por encima de 21.000.000, marcada con *, no se podría reunir nunca: dice cuántos bitcoin harían falta
+    al precio de hoy, no una cantidad que exista. Si las deudas se midieran de verdad en bitcoin, lo que tendría que subir es el precio:
+    mirá la solapa «Precio del ₿ · Mundo**».</div>
+
+  <div class="grilla">
+    <div class="caja"><div class="etq">Por habitante del mundo</div><div class="num" id="mPorHab">—</div></div>
+    <div class="caja"><div class="etq">Aumento por segundo</div><div class="num" id="mPorSeg">—</div></div>
+    <div class="caja"><div class="etq">Aumento desde que abriste esta página</div><div class="num" id="mDesde">—</div></div>
+    <div class="caja"><div class="etq">Precio del bitcoin (USD)</div><div class="num" id="mPrecio">—</div></div>
+    <div class="caja"><div class="etq">Veces los 21 millones de bitcoin que existirán</div><div class="num" id="mVeces">—</div></div>
+  </div>
+
+  <input class="buscar" id="buscar" type="search" placeholder="Buscar país…" aria-label="Buscar país">
+  <div class="tabla-cont">
+    <table>
+      <thead><tr>
+        <th data-col="rk">#</th><th data-col="nombre">País</th><th data-col="deuda" class="orden">Deuda (<span class="unidad">USD</span>)</th>
+        <th data-col="pct">% del PBI</th><th data-col="porHab">Por habitante</th><th data-col="porSeg">Por segundo</th>
+        <th data-col="cot" class="solo-btc">Cotización del bitcoin usada</th>
+      </tr></thead>
+      <tbody id="filas"></tbody>
+    </table>
+  </div>
+
+  <div class="nota">
+    <p><strong>Cómo funciona.</strong> Para cada país, el
+    <a href="https://www.imf.org/external/datamapper/GGXWDG_NGDP@WEO" target="_blank" rel="noopener noreferrer">FMI (World Economic Outlook)</a>
+    publica la deuda bruta del gobierno general al cierre de cada año, con proyecciones para los años siguientes.
+    La cifra se interpola segundo a segundo entre el cierre del año pasado y el de este año. Es una estimación: el FMI actualiza
+    los datos dos veces por año (abril y octubre). Datos bajados el <span id="mGenerado">—</span>.</p>
+    <p><strong>En dólares</strong>, la deuda es el % del PBI multiplicado por el PBI en dólares que calcula el FMI.
+    Por eso la deuda de un país puede bajar si su moneda se deprecia (los números <span style="color:#3fb950">verdes</span> bajan).
+    El dato de Estados Unidos acá es el del FMI (incluye estados y gobiernos locales) y no coincide con el del Tesoro de la otra pestaña.</p>
+    <p><strong>En bitcoin</strong>, para <span id="cantLocal">—</span> países se toma la deuda en su propia moneda (pesos, euros, yenes…)
+    y se divide por lo que cuesta un bitcoin en esa moneda hoy: así se usa la cotización de cada país y no un tipo de cambio promedio.
+    Las cotizaciones vienen de <a href="https://www.coingecko.com/" target="_blank" rel="noopener noreferrer">CoinGecko</a> y, para
+    el peso argentino, de los exchanges locales que reúne <a href="https://criptoya.com/" target="_blank" rel="noopener noreferrer">CriptoYa</a>,
+    porque ahí el bitcoin se paga con una prima sobre la cotización internacional. Los países sin cotización propia se pasan
+    a bitcoin a través del dólar («vía USD»). Las cotizaciones se actualizan cada minuto <span id="estadoBtc"></span>.</p>
+  </div>
+  </section>
+
+  <section id="tab-peeuu" role="tabpanel" hidden>
+  <p class="sub">¿Cuánto tendría que valer un bitcoin para que los 21 millones paguen toda la deuda de EE.UU.?**</p>
+
+  <div class="grande">
+    <div class="etq">Precio estipulado de 1 bitcoin (USD)**</div>
+    <div class="num precio" id="pTotal">—</div>
+  </div>
+
+  <div class="grilla">
+    <div class="caja"><div class="etq">Precio actual del bitcoin</div><div class="num" id="pActual">—</div></div>
+    <div class="caja"><div class="etq">Veces el precio actual</div><div class="num" id="pVeces">—</div></div>
+    <div class="caja"><div class="etq">Sube por segundo</div><div class="num" id="pPorSeg">—</div></div>
+    <div class="caja"><div class="etq">1 satoshi valdría</div><div class="num" id="pSat">—</div></div>
+    <div class="caja"><div class="etq">Solo con los que circulan hoy</div><div class="num" id="pCirc">—</div></div>
+  </div>
+
+  <div class="nota">
+    <p><strong>** Precio estipulado:</strong> el precio que tendría que tener un bitcoin si toda la deuda pública de EE.UU.
+    (dato del Tesoro, que corre en la primera solapa) se pasara a bitcoin y los <strong>21 millones</strong> que existirán alcanzaran
+    justo para cubrirla: deuda ÷ 21.000.000. Es un ejercicio teórico, no una predicción: supone que todos los bitcoin se usan para eso
+    (incluidos los que todavía no se minaron y los perdidos) y que el resto de la economía no cambia.
+    «Solo con los que circulan hoy» divide por los bitcoin ya minados (<span class="circ">unos 20,1 millones</span>), calculados
+    a partir del último bloque.</p>
+  </div>
+  </section>
+
+  <section id="tab-pmundo" role="tabpanel" hidden>
+  <p class="sub">¿Cuánto tendría que valer un bitcoin para que los 21 millones paguen la deuda de cada país, en su propia moneda?**</p>
+
+  <div class="grande">
+    <div class="etq">Precio estipulado de 1 bitcoin para toda la deuda mundial (USD)**</div>
+    <div class="num precio" id="pmTotal">—</div>
+  </div>
+
+  <div class="grilla">
+    <div class="caja"><div class="etq">Precio actual del bitcoin</div><div class="num" id="pmActual">—</div></div>
+    <div class="caja"><div class="etq">Veces el precio actual</div><div class="num" id="pmVeces">—</div></div>
+    <div class="caja"><div class="etq">Sube por segundo</div><div class="num" id="pmPorSeg">—</div></div>
+    <div class="caja"><div class="etq">1 satoshi valdría</div><div class="num" id="pmSat">—</div></div>
+    <div class="caja"><div class="etq">Solo con los que circulan hoy</div><div class="num" id="pmCirc">—</div></div>
+  </div>
+
+  <div class="caja grafico">
+    <div class="etq">Cuántas veces el precio actual tendría que subir el bitcoin para pagar la deuda de cada país** · los 15 más endeudados</div>
+    <svg id="grafVeces" role="img" aria-label="Gráfico de barras: veces el precio actual del bitcoin necesarias para cada país"></svg>
+    <div class="chico">Cada país por separado, en su propia moneda cuando tiene cotización. La línea marca 1×: a la izquierda, al país le alcanzaría con menos de los 21 millones al precio de hoy.</div>
+  </div>
+
+  <input class="buscar" id="pbuscar" type="search" placeholder="Buscar país…" aria-label="Buscar país">
+  <div class="tabla-cont">
+    <table>
+      <thead><tr>
+        <th>#</th><th>País</th><th>Estipulado, su moneda**</th><th>Estipulado, USD**</th>
+        <th>₿ hoy</th><th>Veces</th>
+      </tr></thead>
+      <tbody id="pfilas"></tbody>
+    </table>
+  </div>
+
+  <div class="nota">
+    <p><strong>** Precio estipulado:</strong> el precio que tendría que tener un bitcoin si toda esa moneda fiat se pasara a bitcoin
+    y los <strong>21 millones</strong> que existirán alcanzaran justo para cubrir la deuda: deuda ÷ 21.000.000.
+    En la tabla, cada país se calcula por separado, como si fuera el único que tuviera que pagar con los 21 millones;
+    el número grande, en cambio, es para la deuda de todos los países juntos. Si «Veces» da menos de 1, a ese país
+    le alcanzaría con menos de los 21 millones de bitcoin al precio de hoy.
+    Para los <span id="pCantLocal">—</span> países con cotización propia, el precio va en su moneda (pesos, euros, yenes…) y se compara
+    con lo que cuesta hoy un bitcoin en esa moneda; para el resto, solo en dólares.
+    Es un ejercicio teórico, no una predicción: supone que todos los bitcoin se usan para eso (incluidos los que todavía no se minaron
+    y los perdidos) y que el resto de la economía no cambia. Datos del FMI, interpolados segundo a segundo como en la solapa «Mundo».</p>
+  </div>
+  </section>
+</main>
+
+<script src="mundo.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const fmt = (v, dec) => Math.abs(v).toLocaleString("es-AR", { minimumFractionDigits: dec, maximumFractionDigits: dec });
+const usd = (v, dec = 0) => (v < 0 ? "−$" : "$") + fmt(v, dec);
+const btc = (v, dec) => {
+  if (dec == null) { const a = Math.abs(v); dec = a >= 1e8 ? 2 : a >= 1 ? 4 : 8; }
+  // * Solo existirán 21 millones de bitcoin: toda cifra mayor lleva asterisco.
+  return (v < 0 ? "−₿ " : "₿ ") + fmt(v, dec) + (Math.abs(v) > MAX_BTC ? "*" : "");
+};
+
+// Cantidades chicas de bitcoin, en satoshis (1 ₿ = 100.000.000 sats), con decimales para que se vean correr.
+const sats = v => (v < 0 ? "−" : "") + fmt(v * 1e8, 2) + " sats";
+
+// ---------- Bitcoin que existen ----------
+const MAX_BTC = 21e6;
+let CIRCULANTE = 20.1e6;   // se reemplaza por el cálculo exacto con el último bloque
+// Bitcoin emitidos hasta el bloque h: 50 por bloque, la mitad cada 210.000 bloques.
+function emitidos(h) {
+  let s = 0, sub = 50, quedan = h + 1;
+  while (quedan > 0 && sub >= 1e-8) { const n = Math.min(quedan, 210000); s += n * sub; quedan -= n; sub /= 2; }
+  return s;
+}
+fetch("https://mempool.space/api/blocks/tip/height").then(r => r.text()).then(t => {
+  const h = parseInt(t, 10);
+  if (h > 800000) {
+    CIRCULANTE = emitidos(h);
+    document.querySelectorAll(".circ").forEach(e => e.textContent =
+      fmt(CIRCULANTE, 0) + " al bloque " + h.toLocaleString("es-AR"));
+  }
+}).catch(() => {});
+
+// ---------- Unidad: dólares o bitcoin ----------
+let UNIDAD = "usd";
+let PRECIO = null;          // { usd: 59020, eur: 54184, ars: 103000000, ... } precio de 1 BTC en cada moneda
+let FUENTE_PRECIO = {};     // moneda → "CoinGecko" | "CriptoYa"
+const alCambiarUnidad = [];
+// Un valor en dólares, en la unidad elegida (para EE.UU. y los países sin cotización propia).
+const deUSD = v => UNIDAD === "btc" ? v / PRECIO.usd : v;
+const dinero = (vUSD, decUSD = 0) => UNIDAD === "btc" ? btc(vUSD / PRECIO.usd) : usd(vUSD, decUSD);
+
+function ponerUnidad(u) {
+  if (u === "btc" && !PRECIO) return;
+  UNIDAD = u;
+  document.body.classList.toggle("btc", u === "btc");
+  $("u-usd").setAttribute("aria-pressed", u === "usd");
+  $("u-btc").setAttribute("aria-pressed", u === "btc");
+  document.querySelectorAll(".unidad").forEach(e => e.textContent = u === "btc" ? "BTC" : "USD");
+  alCambiarUnidad.forEach(f => f());
+  actualizarHash();
+}
+$("u-usd").onclick = () => ponerUnidad("usd");
+$("u-btc").onclick = () => ponerUnidad("btc");
+
+const MONEDAS = ["usd", ...new Set((typeof MUNDO !== "undefined" ? MUNDO.paises : []).map(p => p.mon).filter(Boolean))];
+async function cargarPrecios() {
+  try {
+    const r = await fetch("https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=" + MONEDAS.join(","));
+    const p = (await r.json()).bitcoin;
+    if (!p || !p.usd) throw new Error("sin precio");
+    const fuente = {};
+    for (const m in p) fuente[m] = "CoinGecko";
+    // Peso argentino: mediana de los exchanges locales (punto medio entre compra y venta).
+    try {
+      const a = await (await fetch("https://criptoya.com/api/btc/ars/0.1")).json();
+      const medios = Object.values(a).filter(x => x && x.ask > 0 && x.bid > 0).map(x => (x.ask + x.bid) / 2).sort((x, y) => x - y);
+      if (medios.length >= 3) { p.ars = medios[Math.floor(medios.length / 2)]; fuente.ars = "CriptoYa"; }
+    } catch (e) {}
+    PRECIO = p; FUENTE_PRECIO = fuente;
+    $("u-btc").disabled = false; $("u-btc").title = "";
+    $("estadoBtc").textContent = "(última: " + new Date().toLocaleTimeString("es-AR") + ").";
+    alCambiarUnidad.forEach(f => f());
+  } catch (e) {
+    $("estadoBtc").textContent = "(no se pudieron cargar: " + (PRECIO ? "se usan las anteriores" : "el modo bitcoin no está disponible") + ").";
+    if (!PRECIO) $("u-btc").title = "No se pudieron cargar las cotizaciones del bitcoin";
+  }
+}
+cargarPrecios();
+setInterval(cargarPrecios, 60_000);
+
+// ---------- Pestañas ----------
+// Enlaces directos: #mundo, #precio-eeuu, #precio-mundo; con -btc (o #btc) se abre en modo bitcoin.
+const PESTANAS = { eeuu: "", mundo: "mundo", peeuu: "precio-eeuu", pmundo: "precio-mundo" };
+let PESTANA = "eeuu";
+function actualizarHash() {
+  const enBtc = UNIDAD === "btc" && !PESTANA.startsWith("p");
+  const partes = [PESTANAS[PESTANA], enBtc && "btc"].filter(Boolean);
+  history.replaceState(null, "", partes.length ? "#" + partes.join("-") : location.pathname + location.search);
+}
+function mostrar(cual) {
+  PESTANA = cual;
+  for (const t in PESTANAS) {
+    $("tab-" + t).hidden = t !== cual;
+    $("b-" + t).setAttribute("aria-selected", t === cual);
+  }
+  // Las solapas de precio estipulado siempre van en moneda fiat: el selector no aplica.
+  $("unidades").style.visibility = cual.startsWith("p") ? "hidden" : "";
+  actualizarHash();
+}
+for (const t in PESTANAS) $("b-" + t).onclick = () => mostrar(t);
+const hashInicial = location.hash;
+if (hashInicial.includes("precio-mundo")) mostrar("pmundo");
+else if (hashInicial.includes("precio")) mostrar("peeuu");
+else if (hashInicial.includes("mundo")) mostrar("mundo");
+if (hashInicial.includes("btc")) {
+  const esperar = setInterval(() => { if (PRECIO) { clearInterval(esperar); ponerUnidad("btc"); } }, 200);
+  setTimeout(() => clearInterval(esperar), 15_000);
+}
+
+// ---------- Pestaña Estados Unidos ----------
+// Datos de respaldo (consultados el 30/11/2026), por si la API no responde.
+const RESPALDO = {
+  fecha: "2026-11-25", total: 40770711005867.60, publico: 32954740552044.49, intragob: 7815970453823.11,
+  fechaAnt: "2025-11-25", totalAnt: 38360841844745.79, publicoAnt: 30722912264691.05, intragobAnt: 7637929580054.74,
+  tasa: 3.580, fechaTasa: "2026-10-31"
+};
+const POBLACION = 342_000_000;
+const API = "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/";
+// Fecha del dato = cierre de ese día hábil (fin del día en Washington, ~05:00 UTC del día siguiente).
+const cierre = f => Date.parse(f + "T00:00:00Z") + 29 * 3600e3;
+
+async function cargar() {
+  try {
+    const r = await fetch(API + "debt_to_penny?sort=-record_date&page%5Bsize%5D=300&fields=record_date,tot_pub_debt_out_amt,debt_held_public_amt,intragov_hold_amt");
+    const d = (await r.json()).data;
+    const u = d[0];
+    const haceUnAnio = new Date(Date.parse(u.record_date) - 365 * 864e5).toISOString().slice(0, 10);
+    const a = d.find(x => x.record_date <= haceUnAnio) || d[d.length - 1];
+    let tasa = RESPALDO.tasa, fechaTasa = RESPALDO.fechaTasa;
+    try {
+      const t = (await (await fetch(API + "avg_interest_rates?sort=-record_date&filter=security_desc:eq:Total%20Interest-bearing%20Debt&page%5Bsize%5D=1")).json()).data[0];
+      tasa = +t.avg_interest_rate_amt; fechaTasa = t.record_date;
+    } catch (e) {}
+    $("estado").textContent = "datos oficiales del Tesoro";
+    return { fecha: u.record_date, total: +u.tot_pub_debt_out_amt, publico: +u.debt_held_public_amt, intragob: +u.intragov_hold_amt,
+             fechaAnt: a.record_date, totalAnt: +a.tot_pub_debt_out_amt, publicoAnt: +a.debt_held_public_amt, intragobAnt: +a.intragov_hold_amt,
+             tasa, fechaTasa };
+  } catch (e) {
+    $("estado").textContent = "sin conexión con el Tesoro: datos guardados del " + RESPALDO.fecha;
+    return RESPALDO;
+  }
+}
+
+cargar().then(D => {
+  const t0 = cierre(D.fecha);
+  const seg = (cierre(D.fecha) - cierre(D.fechaAnt)) / 1000;
+  const ritmo = { total: (D.total - D.totalAnt) / seg, publico: (D.publico - D.publicoAnt) / seg, intragob: (D.intragob - D.intragobAnt) / seg };
+  const abierta = Date.now();
+  const deudaAbierta = D.total + ritmo.total * (abierta - t0) / 1000;
+  const inicioAnio = Date.UTC(new Date().getUTCFullYear(), 0, 1);
+
+  $("fechaDato").textContent = D.fecha.split("-").reverse().join("/");
+  $("tasa").textContent = D.tasa.toLocaleString("es-AR") + " % anual, al " + D.fechaTasa.split("-").reverse().join("/");
+  $("pob").textContent = POBLACION.toLocaleString("es-AR") + " habitantes";
+  const estaticos = () => {
+    $("porSeg").textContent = dinero(ritmo.total);
+    $("ritmo").textContent = dinero(ritmo.total * 86400) + " por día";
+  };
+  estaticos();
+  alCambiarUnidad.push(estaticos);
+
+  function cuadro() {
+    if (!$("tab-eeuu").hidden) {
+      const ahora = Date.now(), dt = (ahora - t0) / 1000;
+      const total = D.total + ritmo.total * dt;
+      $("deuda").textContent = dinero(total);
+      $("porHab").textContent = UNIDAD === "btc" ? sats(total / POBLACION / PRECIO.usd) : usd(total / POBLACION, 4);
+      $("publico").textContent = dinero(D.publico + ritmo.publico * dt);
+      $("intragob").textContent = dinero(D.intragob + ritmo.intragob * dt);
+      $("desdeQueAbriste").textContent = dinero(total - deudaAbierta);
+      // Intereses: deuda total × tasa promedio, prorrateado por segundo desde el 1 de enero.
+      $("interesAnio").textContent = dinero(total * D.tasa / 100 * (ahora - inicioAnio) / (365.25 * 864e5));
+    }
+    // ** Precio estipulado: deuda ÷ 21 millones de bitcoin.
+    if (!$("tab-peeuu").hidden) {
+      const total = D.total + ritmo.total * (Date.now() - t0) / 1000;
+      const precio = total / MAX_BTC;
+      $("pTotal").textContent = usd(precio, 4);
+      $("pSat").textContent = usd(precio / 1e8, 4);
+      $("pCirc").textContent = usd(total / CIRCULANTE, 2);
+      $("pActual").textContent = PRECIO ? usd(PRECIO.usd) : "—";
+      $("pVeces").textContent = PRECIO ? fmt(precio / PRECIO.usd, 1) + " veces" : "—";
+    }
+    requestAnimationFrame(cuadro);
+  }
+  $("pPorSeg").textContent = usd(ritmo.total / MAX_BTC, 4);
+  cuadro();
+});
+
+// ---------- Pestaña Mundo ----------
+(function () {
+  if (typeof MUNDO === "undefined") { $("estadoMundo").textContent = "no se encontró mundo.js"; return; }
+  const anio = new Date().getUTCFullYear();
+  const iniAnio = Date.UTC(anio, 0, 1), largoAnio = (Date.UTC(anio + 1, 0, 1) - iniAnio) / 1000;
+  let nombreEs;
+  try { nombreEs = new Intl.DisplayNames(["es"], { type: "region" }); } catch (e) {}
+
+  // Para cada país: valor al cierre del año pasado y ritmo por segundo hasta el cierre de este año,
+  // en dólares y (si hay dato) en su moneda.
+  const P = MUNDO.paises.filter(p => p.d[anio - 1] != null && p.d[anio] != null).map(p => {
+    const base = p.d[anio - 1], ritmo = (p.d[anio] - base) / largoAnio;
+    const loc = p.loc && p.loc[anio - 1] != null && p.loc[anio] != null
+      ? { base: p.loc[anio - 1], ritmo: (p.loc[anio] - p.loc[anio - 1]) / largoAnio } : null;
+    const pa = p.pct[anio - 1], pb = p.pct[anio];
+    let nombre = p.nombre;
+    try { if (nombreEs && p.iso2) nombre = nombreEs.of(p.iso2) || nombre; } catch (e) {}
+    return { nombre, base, ritmo, loc, mon: p.mon, pob: p.pob, pct: pa != null && pb != null ? [pa, pb] : null, fila: null };
+  });
+  const pobMundo = P.reduce((s, p) => s + p.pob, 0);
+  const segAhora = () => (Date.now() - iniAnio) / 1000;
+  // ¿Se mide este país en bitcoin con la cotización de su propia moneda?
+  const usaLocal = p => UNIDAD === "btc" && p.loc && PRECIO && PRECIO[p.mon] > 0;
+  // Deuda del país en la unidad elegida, a los s segundos del año.
+  const valor = (p, s) => usaLocal(p) ? (p.loc.base + p.loc.ritmo * s) / PRECIO[p.mon] : deUSD(p.base + p.ritmo * s);
+  const ritmoU = p => usaLocal(p) ? p.loc.ritmo / PRECIO[p.mon] : deUSD(p.ritmo);
+  const formato = (v, dec) => UNIDAD === "btc" ? btc(v) : usd(v, dec);
+  const pctAhora = p => p.pct ? p.pct[0] + (p.pct[1] - p.pct[0]) * segAhora() / largoAnio : null;
+  const pctMax = Math.max(...P.map(p => pctAhora(p) || 0));
+
+  $("cantPaises").textContent = P.length;
+  $("cantLocal").textContent = P.filter(p => p.loc).length;
+  $("mGenerado").textContent = MUNDO.generado.split("-").reverse().join("/");
+  $("estadoMundo").textContent = "estimaciones del FMI";
+
+  // Tabla
+  const tbody = $("filas");
+  for (const p of P) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = '<td class="rk"></td><td></td><td class="num"></td><td></td><td class="num"></td><td class="num"></td><td class="cot solo-btc"></td>';
+    tr.cells[1].textContent = p.nombre;
+    const pc = pctAhora(p);
+    tr.cells[3].innerHTML = pc == null ? "—" :
+      `<span class="barra" style="width:${Math.round(pc / pctMax * 80)}px"></span>${pc.toLocaleString("es-AR", { maximumFractionDigits: 1 })} %`;
+    p.fila = tr;
+    tbody.appendChild(tr);
+  }
+
+  let col = "deuda", asc = false;
+  const clave = {
+    nombre: p => p.nombre, deuda: p => valor(p, segAhora()), rk: p => valor(p, segAhora()), pct: p => pctAhora(p) ?? -1,
+    porHab: p => p.pob ? valor(p, segAhora()) / p.pob : -1, porSeg: p => ritmoU(p), cot: p => (usaLocal(p) ? 1 : 0),
+  };
+  function ordenar() {
+    const k = clave[col];
+    const lista = [...P].sort((a, b) => {
+      const x = k(a), y = k(b);
+      const r = typeof x === "string" ? x.localeCompare(y, "es") : x - y;
+      return asc ? r : -r;
+    });
+    [...P].sort((a, b) => clave.deuda(b) - clave.deuda(a)).forEach((p, i) => p.fila.cells[0].textContent = i + 1);
+    lista.forEach(p => tbody.appendChild(p.fila));
+    document.querySelectorAll("th").forEach(th => th.classList.toggle("orden", th.dataset.col === col));
+    document.querySelectorAll("th").forEach(th => th.classList.toggle("asc", th.dataset.col === col && asc));
+  }
+  document.querySelectorAll("th").forEach(th => th.onclick = () => {
+    if (col === th.dataset.col) asc = !asc; else { col = th.dataset.col; asc = col === "nombre"; }
+    ordenar();
+  });
+
+  $("buscar").oninput = e => {
+    const q = e.target.value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+    for (const p of P) p.fila.hidden = q && !p.nombre.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().includes(q);
+  };
+
+  // Lo que no cambia segundo a segundo: se repinta al cambiar de unidad o de cotización.
+  let totalAbierta = 0;
+  const abierta = segAhora();
+  const totalEn = s => P.reduce((t, p) => t + valor(p, s), 0);
+  function estaticos() {
+    totalAbierta = totalEn(abierta);
+    $("mPorSeg").textContent = formato(P.reduce((t, p) => t + ritmoU(p), 0));
+    $("mPrecio").textContent = PRECIO ? usd(PRECIO.usd) : "—";
+    for (const p of P) {
+      const r = ritmoU(p);
+      p.fila.cells[5].innerHTML = `<span class="${r < 0 ? "baja" : ""}">${UNIDAD === "btc" ? btc(r) : usd(r, r !== 0 && Math.abs(r) < 10 ? 2 : 0)}</span>`;
+      p.fila.cells[6].textContent = !PRECIO ? "" : usaLocal(p)
+        ? `${p.mon.toUpperCase()} ${fmt(PRECIO[p.mon], 0)} · ${FUENTE_PRECIO[p.mon]}`
+        : `vía USD (${usd(PRECIO.usd)})`;
+    }
+    ordenar();
+  }
+  estaticos();
+  alCambiarUnidad.push(estaticos);
+
+  function cuadroMundo() {
+    if (!$("tab-mundo").hidden) {
+      const s = segAhora(), total = totalEn(s);
+      $("mTotal").textContent = formato(total);
+      $("mPorHab").textContent = UNIDAD === "btc" ? sats(total / pobMundo) : usd(total / pobMundo, 4);
+      $("mDesde").textContent = formato(total - totalAbierta);
+      // Cuántas veces entra toda la oferta máxima de bitcoin en la deuda mundial.
+      const enBtc = UNIDAD === "btc" ? total : PRECIO ? total / PRECIO.usd : null;
+      $("mVeces").textContent = enBtc == null ? "—" : fmt(enBtc / 21e6, 2) + " veces";
+      for (const p of P) {
+        if (p.fila.hidden) continue;
+        const v = valor(p, s);
+        p.fila.cells[2].textContent = formato(v);
+        p.fila.cells[4].textContent = !p.pob ? "—" : UNIDAD === "btc" ? sats(v / p.pob) : usd(v / p.pob, 6);
+      }
+    }
+    requestAnimationFrame(cuadroMundo);
+  }
+  cuadroMundo();
+
+  // ---------- Pestaña Precio del ₿ · Mundo (** deuda ÷ 21 millones) ----------
+  const enUSD = (p, s) => p.base + p.ritmo * s;
+  const enLocal = (p, s) => p.loc.base + p.loc.ritmo * s;
+  $("pCantLocal").textContent = P.filter(p => p.loc).length;
+  $("pmPorSeg").textContent = usd(P.reduce((t, p) => t + p.ritmo, 0) / MAX_BTC, 4);
+  const pfilas = $("pfilas");
+  const Q = [...P].sort((a, b) => enUSD(b, largoAnio) - enUSD(a, largoAnio));
+  Q.forEach((p, i) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = '<td class="rk"></td><td></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td>';
+    tr.cells[0].textContent = i + 1;
+    tr.cells[1].textContent = p.nombre;
+    p.pfila = tr;
+    pfilas.appendChild(tr);
+  });
+  $("pbuscar").oninput = e => {
+    const q = e.target.value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+    for (const p of Q) p.pfila.hidden = q && !p.nombre.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().includes(q);
+  };
+  // Precio estipulado del país, en su moneda si la hay (si no, en dólares), y el precio de hoy en esa misma moneda.
+  const estipulado = (p, s) => p.loc ? enLocal(p, s) / MAX_BTC : enUSD(p, s) / MAX_BTC;
+  const actual = p => !PRECIO ? null : p.loc ? PRECIO[p.mon] : PRECIO.usd;
+  const etiqueta = (p, v) => p.loc ? `${p.mon.toUpperCase()} ${fmt(v, 0)}` : "—";
+
+  // Gráfico de barras: veces el precio actual, 15 países con más deuda en dólares.
+  function grafico() {
+    const svg = $("grafVeces");
+    if (!PRECIO) { svg.innerHTML = ""; return; }
+    const s = segAhora();
+    const filas = Q.slice(0, 15).map(p => ({ nombre: p.nombre, v: estipulado(p, s) / actual(p) }));
+    const W = 640, alto = 24, iz = 130, de = 60, H = filas.length * alto + 26;
+    const max = Math.max(...filas.map(f => f.v), 1);
+    const X = v => iz + v / max * (W - iz - de);
+    const ns = "http://www.w3.org/2000/svg";
+    const el = (t, a, txt) => { const e = document.createElementNS(ns, t); for (const k in a) e.setAttribute(k, a[k]); if (txt != null) e.textContent = txt; svg.appendChild(e); return e; };
+    svg.innerHTML = "";
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    const paso = max > 40 ? 10 : max > 15 ? 5 : max > 6 ? 2 : 1;
+    for (let v = 0; v <= max; v += paso) {
+      el("line", { x1: X(v), x2: X(v), y1: 0, y2: H - 20, stroke: "var(--borde)" });
+      el("text", { x: X(v), y: H - 6, fill: "var(--tenue)", "text-anchor": "middle" }, v + "×");
+    }
+    filas.forEach((f, i) => {
+      const y = i * alto;
+      el("text", { x: iz - 8, y: y + alto / 2 + 4, fill: "var(--texto)", "text-anchor": "end" }, f.nombre);
+      const r = el("rect", { x: X(0), y: y + 5, width: Math.max(X(f.v) - X(0), 1), height: alto - 10, rx: 3, fill: "var(--btc)" });
+      r.appendChild(Object.assign(document.createElementNS(ns, "title"), { textContent: `${f.nombre}: ${fmt(f.v, 1)} veces el precio actual` }));
+      el("text", { x: X(f.v) + 6, y: y + alto / 2 + 4, fill: "var(--texto)", "font-weight": 600 }, fmt(f.v, f.v < 10 ? 1 : 0) + "×");
+    });
+    el("line", { x1: X(1), x2: X(1), y1: 0, y2: H - 20, stroke: "var(--rojo)", "stroke-width": 2, "stroke-dasharray": "4 3" });
+  }
+  grafico();
+  alCambiarUnidad.push(grafico);
+
+  function cuadroPrecio() {
+    if (!$("tab-pmundo").hidden) {
+      const s = segAhora();
+      const total = P.reduce((t, p) => t + enUSD(p, s), 0);
+      const precio = total / MAX_BTC;
+      $("pmTotal").textContent = usd(precio, 4);
+      $("pmSat").textContent = usd(precio / 1e8, 4);
+      $("pmCirc").textContent = usd(total / CIRCULANTE, 2);
+      $("pmActual").textContent = PRECIO ? usd(PRECIO.usd) : "—";
+      $("pmVeces").textContent = PRECIO ? fmt(precio / PRECIO.usd, 1) + " veces" : "—";
+      for (const p of Q) {
+        if (p.pfila.hidden) continue;
+        const c = p.pfila.cells, est = estipulado(p, s), hoy = actual(p);
+        c[2].textContent = p.loc ? `${p.mon.toUpperCase()} ${fmt(est, 4)}` : "—";
+        c[3].textContent = usd(enUSD(p, s) / MAX_BTC, 6);
+        c[4].textContent = hoy == null ? "—" : p.loc ? `${p.mon.toUpperCase()} ${fmt(hoy, 0)}` : usd(hoy) + " (vía USD)";
+        c[5].innerHTML = hoy == null ? "—" : `<span class="${est < 0 ? "baja" : ""}">${fmt(est / hoy, est / hoy < 10 ? 2 : 1)}</span>`;
+      }
+    }
+    requestAnimationFrame(cuadroPrecio);
+  }
+  cuadroPrecio();
+})();
+
+// Regla de la serie: todo enlace abre en una pestaña nueva
+document.querySelectorAll('a[href]:not([href^="#"])').forEach(a => { a.target = "_blank"; a.rel = "noopener noreferrer"; });
+</script>
+</body>
+</html>
